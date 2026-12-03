@@ -21,7 +21,7 @@ Blab-a-Gag is a fairly simple forum type application which allows:
 - `/tools` shows a tools page that shows a fortune or lets you ping a host.
 - `/reset` allows the user to reset the database
 
-## Run Docker image
+## Run Docker imag
 
 If you don't already have Docker this is a prerequisite.  Make sure your Docker engine is up to date.  To check, run:
 
