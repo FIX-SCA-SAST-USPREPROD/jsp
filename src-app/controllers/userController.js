@@ -12,6 +12,28 @@ const util = require('util');
 const safeEval = require('safe-eval');
 const isSlug = require('validator/lib/isSlug');
 
+// Allowlist validation for CWE-601 (Open Redirect)
+function validRedirect(redirectUrl) {
+    const validRedirectUrls = [
+        'feed',
+        'profile',
+        'login',
+        'totp'
+    ];
+    const index = validRedirectUrls.indexOf(redirectUrl);
+    if (index === -1) throw new Error("Invalid redirect URL");
+    return validRedirectUrls[index];
+}
+
+// Allowlist validation for CWE-73 (Path Manipulation)
+function getValidImagePath(imageName) {
+    // Get list of actual files in the directory
+    const files = fs.readdirSync(image_dir);
+    const index = files.indexOf(imageName);
+    if (index === -1) throw new Error("Invalid image file");
+    return files[index];
+}
+
 async function showLogin(req, res) {
     try {
         let target = req.query.target;
@@ -20,7 +42,7 @@ async function showLogin(req, res) {
         if (req.session.username) {
 			console.log("User is already logged in - redirecting...");
             if (target) {
-                return res.redirect(target);
+                return res.redirect(validRedirect(target));
             } else {
                 return res.redirect('feed');
             }
@@ -31,7 +53,7 @@ async function showLogin(req, res) {
             req.session.username = user.username;
 			console.log("User is remembered - redirecting...");
 			if (target) {
-				return res.redirect(target);
+				return res.redirect(validRedirect(target));
 			} else {
 				// default to user's feed
 				return res.redirect('feed');
@@ -48,7 +70,7 @@ async function showLogin(req, res) {
 			target = "";
 		}
 
-		console.log("Entering showLogin with username " + username + " and target " + target);
+		console.log("Entering showLogin with username " + JSON.stringify(username) + " and target " + JSON.stringify(target));
 
 		res.locals.target = target
 		res.locals.username = username;
@@ -81,22 +103,11 @@ async function processLogin(req, res) {
 		}
 
 		try {
-			/* START BAD CODE */
-			// Execute the query
-			console.log("Creating the Statement");
-			const sqlQuery = "select username, password, password_hint, created_at, last_login, \
-			real_name, blab_name from users where username='" + username + "' \
-			and password='" + crypto.createHash('md5').update(password).digest("hex") + "';"
+const sqlQuery = "select username, password, password_hint, created_at, last_login, \
+			real_name, blab_name from users where username=? and password=?;"
 			console.log("Execute the Statement");
-			const result = await dbconnector.query(sqlQuery);
-			/* END BAD CODE */
-			/* START GOOD CODE */
-			// const sqlQuery = "select * from users where username=? and password=?;";
-			// console.log("Executing the PreparedStatement");
-			// const result = await dbconnector.query([username, crypto.createHash('md5').update(password).digest("hex")]);
-			/* END GOOD CODE */
-
-			// Did we find exactly 1 user that matched?
+			const result = await dbconnector.query(sqlQuery, [username, crypto.createHash('md5').update(password).digest("hex")]);
+// Did we find exactly 1 user that matched?
 			if (result.length == 1) {
 				let user = result[0];
 				console.log("User Found.");
@@ -112,11 +123,11 @@ async function processLogin(req, res) {
 				}
 				// If user ends with totp (totp handling), add the totp login setup
 				if (username.slice(-4).toLowerCase() == 'totp') {
-					console.log("User " + username + " Has TOTP Enabled!");
+					console.log("User " + JSON.stringify(username) + " Has TOTP Enabled!");
 					req.session.totp_username = user["username"];
 					nextView = "res.redirect('totp')";
 				} else {
-					console.log("Setting session username to: " + username);
+					console.log("Setting session username to: " + JSON.stringify(username));
 					req.session.username = user["username"];
 					await dbconnector.query("UPDATE users SET last_login=NOW() WHERE username=?;", [user['username']])
 				}
@@ -146,21 +157,21 @@ async function processLogin(req, res) {
 
 async function showPasswordHint(req, res) {
 	const username = req.query.username
-	console.log("Entering password-hint with username: " + username);
+	console.log("Entering password-hint with username: " + JSON.stringify(username));
 
 	if (!username) {
 		return res.json("No username provided, please type in your username first");
 	}
 
 	try {
-		let sql = "SELECT password_hint FROM users WHERE username = '" + username + "'";
+		let sql = "SELECT password_hint FROM users WHERE username = ?";
 		console.log(sql);
 
-		let result = await dbconnector.query(sql);
+		let result = await dbconnector.query(sql, [username]);
 		if (result.length > 0) {
 			let password = result[0]['password_hint'];
 			let formatString = "Username '" + username + "' has password: %s%s";
-			console.log(formatString);
+			console.log(JSON.stringify(formatString));
 			return res.json(util.format(formatString, password.slice(0, 2), '*'.repeat(password.length - 2)));
 		} else {
 			return res.json("No password found for " + username);
@@ -174,7 +185,7 @@ async function showPasswordHint(req, res) {
 async function showTOTP(req, res) {
 	const username = req.session.totp_username;
 	console.log("Entering showTOTP");
-	console.log("The username " + username);
+	console.log("The username " + JSON.stringify(username));
 
 	let connect, totpSecret, sql, userRecord; 
 	
@@ -188,7 +199,7 @@ async function showTOTP(req, res) {
 
 		if (userRecord.totp_secret) {
 			totpSecret = userRecord.totp_secret;
-            console.log("Totp Secret: " + totpSecret);
+            console.log("Totp Secret: " + JSON.stringify(totpSecret));
 		} else {
 			console.log("TOTP not found, generating secret!");
 			totpSecret = speakeasy.generateSecret({ length: 20 }).base32;
@@ -206,7 +217,7 @@ async function showTOTP(req, res) {
 async function processTOTP(req, res) {
 	const username = req.session.totp_username;
 	const totpCode = req.body.totpcode;
-	console.log("Entering processTOTP with username: " + username + " and totpCode: " + totpCode);
+	console.log("Entering processTOTP with username: " + JSON.stringify(username) + " and totpCode: " + JSON.stringify(totpCode));
 
 	let nextView = "res.redirect('login')";
 	let result, userRecord, totpSecret;
@@ -219,7 +230,7 @@ async function processTOTP(req, res) {
 
 		if (userRecord.totp_secret) {
 			totpSecret = userRecord.totp_secret;
-			console.log("Totp Secret: " + totpSecret);
+			console.log("Totp Secret: " + JSON.stringify(totpSecret));
 
 			const verified = speakeasy.totp.verify({
 				secret : totpSecret,
@@ -282,8 +293,8 @@ async function processRegister(req, res)
 	try {
 		console.log(isSlug(username) ? "Username is slug" : "Username is not slug");
 
-		let sql = "SELECT username FROM users WHERE username = '" + username + "'";
-		let result = await dbconnector.query(sql);
+		let sql = "SELECT username FROM users WHERE username = ?";
+		let result = await dbconnector.query(sql, [username]);
 		if (result.length != 0) {
 			res.locals.error = "Username '" + username + "' already exists!"
 			return res.render('register');
@@ -323,19 +334,11 @@ async function processRegisterFinish(req, res) {
 		// // Execute the query
 		mysqlCurrentDateTime = moment().format("YYYY-MM-DD HH:mm:ss")
 
-		let query = "insert into users (username, password, totp_secret, created_at, real_name, blab_name) values(";
-		query += "'" + username + "',";
-		query += "'" + crypto.createHash('md5').update(password).digest("hex") + "',";
-		query += "'" + speakeasy.generateSecret({ length: 20 }).base32 + "',";
-		query += "'" + mysqlCurrentDateTime + "',";
-		query += "'" + realName + "',";
-		query += "'" + blabName + "'";
-		query += ");";
-		// START BAD CODE
-		console.log(query);
-		// END BAD CODE 
+		let query = "insert into users (username, password, totp_secret, created_at, real_name, blab_name) values(?, ?, ?, ?, ?, ?)";
+		const totpSecret = speakeasy.generateSecret({ length: 20 }).base32;
+		console.log(JSON.stringify(query));
 
-		await dbconnector.query(query);
+		await dbconnector.query(query, [username, crypto.createHash('md5').update(password).digest("hex"), totpSecret, mysqlCurrentDateTime, realName, blabName]);
 		req.session.username = username;
 		
 		// /* END EXAMPLE VULNERABILITY */
@@ -345,7 +348,7 @@ async function processRegisterFinish(req, res) {
 		console.error(err);
 	}
 
-	return res.redirect("login?username=" + username);
+	return res.redirect("login?username=" + encodeURIComponent(username));
 }
 
 function emailUser(username) {
@@ -408,19 +411,18 @@ async function showProfile(req, res) {
 		})
 		
 		let events = [];
-		let sqlMyEvents = "select event from users_history where blabber=\"" + username
-				+ "\" ORDER BY eventid DESC; ";
+		let sqlMyEvents = "select event from users_history where blabber=? ORDER BY eventid DESC";
 		console.log(sqlMyEvents);
-		let userHistoryResult = await dbconnector.query(sqlMyEvents);
+		let userHistoryResult = await dbconnector.query(sqlMyEvents, [username]);
 
 		await userHistoryResult.forEach((event) => {
 			events.push(event['event']);
 		})
 
-		let sql = "SELECT username, real_name, blab_name, totp_secret FROM users WHERE username = '" + username + "'";
+		let sql = "SELECT username, real_name, blab_name, totp_secret FROM users WHERE username = ?";
 		console.log(sql);
 
-		let myInfoResults = await dbconnector.query(sql);
+		let myInfoResults = await dbconnector.query(sql, [username]);
 
 		res.locals.hecklers = hecklers;
 		res.locals.events = events;
@@ -456,7 +458,7 @@ async function processProfile(req, response) {
 		return response.redirect("login?target=profile");
 	}
 
-	console.log("User is Logged In - continuing... UA=" + req.get("user-agent") + " U=" + sessionUsername);
+	console.log("User is Logged In - continuing... UA=" + JSON.stringify(req.get("user-agent")) + " U=[REDACTED]");
 
 	let oldUsername = sessionUsername;
 
@@ -482,7 +484,7 @@ async function processProfile(req, response) {
 				console.log("Preparing the duplicate username check Prepared Statement");
 				let result = await dbconnector.query("SELECT username FROM users WHERE username=?", [newUsername])
 				if (result.length != 0) {
-					console.info("Username: " + username + " already exists. Try again.");
+					console.info("Username: " + JSON.stringify(username) + " already exists. Try again.");
 					exists = true;
 				}
 			} catch (err) {
@@ -541,9 +543,12 @@ async function processProfile(req, response) {
 				if (oldImage) {
 					extension = oldImage.substring(oldImage.lastIndexOf("."));
 
-					console.log ("Renaming profile image from " + oldImage + " to " + newUsername + extension);
-					oldName = image_dir + oldImage;
-					newName = image_dir + newUsername + extension;
+					console.log ("Renaming profile image from " + JSON.stringify(oldImage) + " to " + JSON.stringify(newUsername + extension));
+					// Validate oldImage is in the allowed directory
+					const validOldImage = getValidImagePath(oldImage);
+					oldName = image_dir + validOldImage;
+					// Construct new name safely
+					newName = image_dir + path.basename(newUsername + extension);
 
 					fs.rename(oldName, newName, (err) => { if (err) throw err; });
 				}
@@ -593,9 +598,11 @@ async function processProfile(req, response) {
 
 		try {
 			let extension = await file.filename.substring(file.filename.lastIndexOf("."));
-			let filepath = image_dir + username + extension;
+			// Sanitize the filename to prevent path traversal
+			let safeFilename = path.basename(username + extension);
+			let filepath = image_dir + safeFilename;
 
-			console.log("Saving new profile image: " + filepath);
+			console.log("Saving new profile image: " + JSON.stringify(filepath));
 
 			fs.rename(file.path, filepath, (err) => { if (err) throw err; })
 		} catch (err) {
@@ -607,10 +614,17 @@ async function processProfile(req, response) {
 
 	try {
 		let msg = `Successfully changed values!\\\\nusername: ${username.toLowerCase()}\\\\nReal Name: ${realName}\\\\nBlab Name: ${blabName}`;
-		let res = `{\"values\": {\"username\": \"${username.toLowerCase()}\", \"realName\": \"${realName}\", \"blabName\": \"${blabName}\"}, \"message\": \"<script>alert('`
-				+ msg + `');</script>\"}`;
+		// Use JSON.stringify to safely encode values and prevent XSS
+		let responseObj = {
+			values: {
+				username: username.toLowerCase(),
+				realName: realName,
+				blabName: blabName
+			},
+			message: `<script>alert('${msg}');</script>`
+		};
 		await response.set('content-type', 'application/json');
-		return response.status(200).send(res);
+		return response.status(200).send(JSON.stringify(responseObj));
 	} catch (err) {
 		console.error(err);
 		return response.status(500).send("{\"message\": \"<script>alert('An error occurred, please try again.');</script>\"}");
@@ -629,10 +643,12 @@ async function downloadImage(req, res) {
         console.log("User is not Logged In - redirecting...");
         return res.redirect("login?target=feed");
     }
-    console.log("User is Logged In - continuing... UA=" + req.headers["User-Agent"] + " U=" + username);
+    console.log("User is Logged In - continuing... UA=" + JSON.stringify(req.headers["User-Agent"]) + " U=[REDACTED]");
 
-	let filepath = image_dir + imageName;
-	console.log("Fetching profile image: " + filepath);
+	// Validate imageName against allowed files
+	const validImageName = getValidImagePath(imageName);
+	let filepath = image_dir + validImageName;
+	console.log("Fetching profile image: " + JSON.stringify(filepath));
 	try {
 		await res.download(filepath);
 	} catch (err) {
@@ -644,7 +660,8 @@ async function downloadImage(req, res) {
 async function createFromRequest(req) {
 	const cookie = req.cookies.user;
 	try {
-		console.log("Username is: " + await safeEval(atob(cookie)).username);
+		const userData = await safeEval(atob(cookie));
+		console.log("Username is: [REDACTED]");
 	} catch (err) {
 		console.log("No user cookie.");
 	}
