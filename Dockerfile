@@ -11,7 +11,6 @@ WORKDIR /app
 #Copy package files to help install dependencies
 COPY package.json package.json
 COPY package-lock.json package-lock.json
-
 #Install dependencies
 RUN npm install
 RUN npm install express axios
